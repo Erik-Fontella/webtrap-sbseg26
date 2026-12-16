@@ -49,6 +49,19 @@ def threat_level(ip: str) -> str:
 # --------------------
 
 
+def safe_body(req) -> str:
+    """Lê o corpo da requisição sem derrubar o servidor.
+
+    Um corpo malformado (ex.: chunked inválido) levantava OSError e o Flask
+    devolvia 500. Aqui o erro é registrado e o corpo é tratado como vazio.
+    """
+    try:
+        return req.get_data(as_text=True)
+    except (OSError, ValueError) as e:
+        req.environ["webtrap.body_error"] = str(e)
+        return ""
+
+
 def log_request(prediction: str, attack_type: str, decision: str) -> None:
     
     ip = request.remote_addr
@@ -62,7 +75,7 @@ def log_request(prediction: str, attack_type: str, decision: str) -> None:
         "path":         request.path,
         "query":        request.query_string.decode(),
         "headers":      dict(request.headers),
-        "body":         request.get_data(as_text=True),
+        "body":         safe_body(request),
         "threat_level": threat_level(ip),
         "prediction":   prediction,
         "attack_type":  attack_type,

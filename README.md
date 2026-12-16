@@ -33,6 +33,8 @@ Este README está organizado da seguinte forma:
 1. [**Estrutura do Repositório**](#estrutura-do-repositório)
 1. [**Armazenamento de Logs**](#armazenamento-de-logs)
 1. [**Instalação**](#instalação)
+1. [**Teste Mínimo**](#teste-mínimo)
+1. [**Testes Automatizados**](#testes-automatizados)
 1. [**Execução**](#execução)
 1. [**Experimentos**](#experimentos)
 1. [**Reivindicações**](#reivindicações)
@@ -174,6 +176,9 @@ joblib==1.5.3
 faker==40.36.0
 requests==2.34.2
 
+# Testes automatizados
+pytest==9.2.0
+
 # Utilitários
 narwhals==2.22.1
 python-dateutil==2.9.0.post0
@@ -235,7 +240,11 @@ webtrap-sbseg26/
 │   └── request_model/                      # Pasta contendo o modelo de detecção de requisições maliciosas
 │
 ├── testing/               
-│   └── test_benign.py                      # Teste de requisições benignas
+│   ├── test_benign.py                      # Teste de requisições benignas
+│   └── detection_rate.py                   # Cálculo da taxa de detecção a partir do log
+│
+├── tests/
+│   └── test_webtrap.py                     # Testes automatizados (pytest)
 |
 └── training/                               # Pasta com artefatos usados no treinamento dos modelos de aprendizado de máquina
     ├── datasets/                           # Datasets CSV usados no treinamento
@@ -278,7 +287,7 @@ Arquivos:
 ### 1. Clone o repositório e entre em seu diretório
 
 ```bash
-git clone https://github.com/pedro-hfw/webtrap-sbseg26.git
+git clone https://github.com/Erik-Fontella/webtrap-sbseg26.git
 
 cd webtrap-sbseg26
 ```
@@ -359,6 +368,31 @@ Press CTRL+C to quit
 ```
 
 Para encerrar a execução do WebTrap, pressione `CTRL+C` no teclado.
+
+---
+
+# Testes Automatizados
+
+O diretório `tests/` contém testes com `pytest` que não exigem iniciar o servidor nem ferramentas externas (menos de 10 segundos). Eles verificam:
+
+- buscas benignas classificadas como normais;
+- payloads conhecidos de SQLi, XSS, LFI e RCE detectados como maliciosos, com o tipo de ataque correto;
+- leitura de corpos `Transfer-Encoding: chunked` com extensões de chunk (usadas pelo Commix e pelo sqlmap `--chunked`) e tratamento de corpos malformados sem erro 500;
+- o script de cálculo da taxa de detecção (`testing/detection_rate.py`).
+
+```bash
+cd webtrap-sbseg26
+
+source venv/bin/activate
+
+python3 -m pytest -q tests
+```
+
+Saída esperada:
+
+```text
+11 passed
+```
 
 ---
 
@@ -663,6 +697,15 @@ A fim de facilitar a reprodução dos experimentos, os modelos de aprendizado de
 - `model_final`: Modelo RF final com features combinadas;
 - `model_xgb`: Modelo XGB com features combinadas;
 
+> **Modelo usado pelo WebTrap:** `app.py` carrega o modelo de `ml/request_model/`. Ele tem a mesma configuração de `model_final` (Random Forest, 200 árvores, features combinadas, mesmas 1515 features e mesmos parâmetros do scaler), mas é um treinamento separado. Por isso os arquivos `.pkl` não são idênticos e as predições divergem em uma pequena fração das requisições (cerca de 0,3% na leitura do CTA). As reivindicações da Tabela 1 usam `important_request_models/`; as de tráfego benigno e de ferramentas (Tabelas 4 a 7) usam o modelo de `ml/request_model/`, que foi o implantado no WebTrap durante os experimentos. Para executar o WebTrap exatamente com o `model_final` da Tabela 1:
+>
+> ```bash
+> cp training/important_request_models/model_final.pkl ml/request_model/model.pkl
+> cp training/important_request_models/scaler_final.pkl ml/request_model/scaler.pkl
+> ```
+>
+> (Use `git checkout ml/request_model` para voltar ao modelo original.)
+
 > **Obs.:** Embora alguns modelos não utilizem todos os artefatos (ex: `model_numeric` não necessita do vetorizador TF-IDF), eles foram mantidos para facilitar a manutenção do código, porém não são utilizados pelo modelo em questão.
 
 Cada experimento possui tempos de execução variados, que dependem da quantidade de requisições feitas (teste benigno e ferramentas automatizadas) e da especificação da máquina (treinamento dos modelos).
@@ -671,13 +714,15 @@ Para os experimentos envolvendo ferramentas automatizadas, foi utilizada uma má
 
 Kali Linux:
 
-- 2 GB RAM;
-- 2 CPUs;
+- 4 GB RAM;
+- 4 CPUs;
 
 Linux Mint:
 
 - 8 GB RAM;
 - 8 CPUs;
+
+> **Nota sobre as especificações:** versões anteriores deste README traziam 2 GB/2 CPUs para a VM Kali nesta seção e 4 GB/4 CPUs na seção de ferramentas. O artigo não informa o hardware. A configuração foi unificada em 4 GB/4 CPUs; as ferramentas não exigem mais do que isso, e a reprodução do CTA rodou tudo numa única VM de 4 vCPU e 8 GB.
 
 Devido a sua quantidade e complexidade, cada experimento realizado será explicado passo a passo na seção abaixo.
 
@@ -1050,6 +1095,61 @@ Os seguintes experimentos foram realizados utilizando uma máquina virtual Kali 
 - 8 CPUs;
 
 É possível instalar o VirtualBox em https://www.virtualbox.org/wiki/Downloads e obter a imagem do Kali Linux em https://www.kali.org/get-kali/#kali-platforms, porém a instalação e a configuração da máquina virtual não serão abordadas neste README.
+
+> **Cenário alternativo (uma máquina só):** os testes também podem ser feitos com as ferramentas e o WebTrap na mesma máquina, usando `127.0.0.1` no lugar de `192.168.1.2`. Foi assim que a execução do CTA reproduziu as tendências das Tabelas 4 a 7.
+
+#### Versões das ferramentas
+
+O número de requisições geradas depende da versão de cada ferramenta. As versões abaixo foram usadas na reprodução feita no CTA (VM Ubuntu 24.04, 4 vCPU, 8 GB), com resultados próximos aos do artigo:
+
+| Ferramenta | Versão | Instalação |
+|---|---|---|
+| sqlmap | 1.8.4 | `sudo apt install sqlmap` |
+| XSSER | ramo `master` do GitHub | `git clone https://github.com/epsylon/xsser.git` |
+| Commix | v4.1 (ou `master`) | `git clone --branch v4.1 https://github.com/commixproject/commix.git commix` |
+| Wfuzz | versão do apt / Kali | `sudo apt install wfuzz` |
+
+Antes de cada teste, registre a versão usada: `sqlmap --version`, `python3 xsser --version` (ou `xsser --version`), `python3 commix.py --version` e `wfuzz --version`.
+
+> **Commix com corpo fragmentado:** quando o Commix envia o corpo POST com `Transfer-Encoding: chunked` (opção `--chunked`), ele usa extensões de chunk (`tamanho;texto`), permitidas pela RFC 9112. Até a versão `8b83698` deste repositório, o servidor de desenvolvimento do Flask respondia 500 (`OSError: Invalid chunk header`) e o teste POST era interrompido. Esta versão aceita extensões de chunk e trata corpos malformados sem derrubar a requisição (`TolerantDechunkedInput` em `app.py` e `safe_body` em `honeypot/logger.py`). Com a correção, o comando POST do Commix com `--chunked` e sem ele chega a cerca de 97% de detecção, como na Tabela 6.
+
+#### Cálculo da taxa de detecção
+
+O contador do modo `--debug` conta todas as requisições recebidas, inclusive as de linha de base (sem payload) e as da fase de cabeçalhos do sqlmap/Commix. Por isso a taxa bruta do terminal fica abaixo da do artigo. O artigo descartou essas requisições na análise do log. O script `testing/detection_rate.py` aplica esse critério de forma automática:
+
+- considera só `/search` e `/login`;
+- exclui requisições sem payload (sem query no GET, sem corpo no POST);
+- exclui requisições cujo payload é igual ao valor de linha de base do comando (`--baseline`). Isso também exclui a fase de cabeçalhos (`User-Agent`, `Referer`, `Host`, `Cookie`), em que o parâmetro mantém o valor original. O WebTrap não analisa cabeçalhos.
+
+Use um log limpo para cada ferramenta:
+
+```bash
+# Antes de cada teste (com o WebTrap parado)
+mv honeypot/logs/requests.ndjson honeypot/logs/requests-anterior-$(date +%s).ndjson
+```
+
+Depois do teste:
+
+```bash
+python3 testing/detection_rate.py --baseline "q=" --baseline "q=1" --baseline "username=" --baseline "username=&pass="
+```
+
+O script imprime as requisições consideradas, as excluídas e a taxa de detecção. Também é possível usar `--since "AAAA-MM-DD HH:MM"` para filtrar pelo horário de início de um teste.
+
+#### Execução não interativa
+
+sqlmap e Commix fazem perguntas durante a execução. Para reproduzir sem intervenção, use as respostas que o artigo adotou (sempre a opção que executa mais testes):
+
+```bash
+sqlmap -u "http://127.0.0.1:5000/search?q=" --level 5 --risk 3 --batch \
+  --answers="skip test payloads=N,include all tests=Y,reduce the number=N,WAF/IPS=Y"
+```
+
+```bash
+python3 commix.py -u "http://127.0.0.1:5000/search?q=1" --level 3 --batch
+```
+
+Com `--batch` as demais perguntas recebem a resposta padrão da ferramenta. Para não chegar à fase de cabeçalhos, que o artigo interrompeu manualmente, é possível restringir o parâmetro testado com `-p q` (ou `-p username`). Isso reduz o número de requisições em relação às tabelas do artigo, mas não muda a taxa de detecção, que já desconsidera essa fase.
 
 Os experimentos podem ser realizados via máquina virtual Kali Linux ou instalando as ferramentas diretamente, seguindo os tutoriais desta seção.
 

@@ -20,6 +20,9 @@ joblib==1.5.3
 faker==40.36.0
 requests==2.34.2
 
+# Testes automatizados
+pytest==9.2.0
+
 # Utilitários
 narwhals==2.22.1
 python-dateutil==2.9.0.post0

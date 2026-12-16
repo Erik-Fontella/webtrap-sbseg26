@@ -1,11 +1,11 @@
 import os, sys, joblib, argparse
 from pathlib import Path
 from flask import Flask, request, session, jsonify, render_template, redirect, url_for
-from werkzeug.serving import WSGIRequestHandler
+from werkzeug.serving import WSGIRequestHandler, DechunkedInput
 from dotenv import load_dotenv
 
 from honeypot.deception import deception_sqli, deception_xss, deception_rce, deception_lfi
-from honeypot.logger import ip_tracker, threat_level, log_request
+from honeypot.logger import ip_tracker, threat_level, log_request, safe_body
 from ml.features import extract_features
 
 # -----------------------
@@ -112,10 +112,33 @@ app = Flask(__name__,
             static_folder=str(BASE_DIR / "honeypot" / "static"))
 app.secret_key = os.environ.get("SECRET_KEY", "change-me-before-production")
 
+class TolerantDechunkedInput(DechunkedInput):
+    """Leitor de corpo 'Transfer-Encoding: chunked' que aceita extensões de chunk.
+
+    O Werkzeug só aceita o tamanho do chunk em hexadecimal puro. Ferramentas como
+    o Commix (versões recentes) e o sqlmap (--chunked) enviam extensões no formato
+    "tamanho;comentario", permitidas pela RFC 9112, e o Werkzeug devolvia erro 500
+    (OSError: Invalid chunk header), interrompendo a ferramenta.
+    """
+
+    def read_chunk_len(self) -> int:
+        line = self._rfile.readline().decode("latin1")
+        size = line.split(";", 1)[0].strip()
+        try:
+            _len = int(size, 16)
+        except ValueError as e:
+            raise OSError("Invalid chunk header") from e
+        if _len < 0:
+            raise OSError("Negative chunk length not allowed")
+        return _len
+
+
 class PortAwareHandler(WSGIRequestHandler):
     def make_environ(self):
         environ = super().make_environ()
         environ["REMOTE_PORT"] = str(self.client_address[1])
+        if isinstance(environ.get("wsgi.input"), DechunkedInput):
+            environ["wsgi.input"] = TolerantDechunkedInput(environ["wsgi.input"]._rfile)
         return environ
 
     
@@ -128,7 +151,7 @@ def classify(req, model, vectorizer, scaler, encoder, default=None):
 
     # Dependendo do método, pegará informações de uma parte específica da requisição
     payload = (req.query_string.decode() if req.method == "GET"
-               else req.get_data(as_text=True))
+               else safe_body(req))
 
     if not payload:
         return default
@@ -217,7 +240,8 @@ def debug_requests(prediction: str):
     global total_requests, total_benign, total_malign
     total_requests += 1
 
-    if(prediction in ("null", "none", "normal", "Valid")):
+    # 0 é a classe benigna do XGBoost e o valor padrão quando não há payload
+    if(prediction in ("null", "none", "normal", "Valid", 0)):
         total_benign += 1
     else:
         total_malign += 1
